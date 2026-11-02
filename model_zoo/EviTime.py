@@ -15,6 +15,10 @@
 # =========================================================================
 """EviTime: history-evidence conditioning for the UniRank baselines.
 
+The evidence-conditioning layers in this module are HSAF additions applied to
+the adapted UniRank baseline interfaces; see ``ACKNOWLEDGEMENTS.md`` for the
+source boundary and attribution.
+
 This module ports the evidence machinery of
 ``TetraAxisNet_dual_memory_evidence`` (see
 ``说明/TetraAxisNet_dual_memory_evidence_hybfm_user_代码说明.md`` §6-§8) onto

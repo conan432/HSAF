@@ -1,5 +1,9 @@
 """Public HSAF model interfaces.
 
+This module is an HSAF-specific addition. It exposes aliases around the
+adapted UniRank host backbones without changing their checkpoint keys. See
+``ACKNOWLEDGEMENTS.md`` for the UniRank attribution.
+
 The paper uses two architecture instances:
 
 * ``HSAFStaged``: HSAF built on the staged RankMixer backbone.

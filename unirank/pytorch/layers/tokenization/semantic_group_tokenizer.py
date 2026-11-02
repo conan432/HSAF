@@ -1,3 +1,6 @@
+# HSAF-specific tokenizer addition. It follows the tokenization contracts of
+# the adapted UniRank runtime; see ACKNOWLEDGEMENTS.md and LICENSE.
+
 import math
 from typing import List, Sequence
 

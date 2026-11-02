@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# HSAF ablation launcher built on the adapted UniRank training interface.
 # Reproduce the reported single-seed MerRec component/input-feature ablation.
 # The paper seed is 20262027. By default this queue uses two GPUs.
 set -euo pipefail

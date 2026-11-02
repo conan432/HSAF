@@ -1,4 +1,6 @@
 # Reproduction configurations for History-State-Aware Framework for Unified CTR Models.
+# The shared protocol follows the corresponding UniRank configuration; HSAF-
+# specific settings are documented in README.md and ACKNOWLEDGEMENTS.md.
 # The four datasets use max_len=100, one training epoch, and the same protocol as UniRank.
 # Paths in dataset_config.yaml are relative to the repository root.
 
@@ -1443,7 +1445,7 @@ HSAFStaged_Taobao_Action:
   return_timestamp_seq: true
   use_evidence_token: true
   use_history_gate: true
-  history_gate_scale: 2
+  history_gate_scale: 2.5
   use_logit_calibration: true
   num_evidence_len_buckets: 16
   num_evidence_time_buckets: 64
@@ -1492,7 +1494,7 @@ HSAFStaged_Taobao_Action:
   monitor_mode: max
   accumulation_steps: 1
   tokenizer_type: RatioChunk
-  gate_spread_weight: 0.5
+  gate_spread_weight: 0.15
   gate_spread_target: 0.15
   calib_task_specific: true
   center_calibration: true

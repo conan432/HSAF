@@ -13,7 +13,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # =========================================================================
-"""Full-history Transformer encoder shared by RankMixer/HeMix variants."""
+"""Full-history Transformer encoder shared by RankMixer/HeMix variants.
+
+HSAF-specific controlled-comparison addition for the adapted UniRank runtime.
+See ``ACKNOWLEDGEMENTS.md`` for attribution and ``LICENSE`` for terms.
+"""
 
 import torch
 from torch import nn
@@ -109,4 +113,3 @@ class FullHistoryTransformerEncoder(nn.Module):
                 sequence_tokens.dtype
             )
         return sequence_tokens
-

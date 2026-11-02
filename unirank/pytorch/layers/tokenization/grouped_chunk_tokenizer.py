@@ -14,6 +14,9 @@
 # limitations under the License.
 # =========================================================================
 
+# HSAF-specific tokenizer addition following the adapted UniRank tokenizer
+# interfaces; see ACKNOWLEDGEMENTS.md for provenance.
+
 import math
 
 import torch

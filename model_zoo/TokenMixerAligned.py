@@ -15,6 +15,9 @@
 # =========================================================================
 """TokenMixer with the mixer-family input and history-read protocol aligned.
 
+This aligned variant is an HSAF experiment addition based on the adapted
+UniRank TokenMixer implementation; see ``ACKNOWLEDGEMENTS.md`` for provenance.
+
 The original TokenMixer first pools the whole behaviour sequence with target
 attention and then creates ``1 + num_group_token`` interaction tokens.  That
 changes both the information available to the interaction layers and the token

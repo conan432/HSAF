@@ -1,4 +1,9 @@
-"""Model implementations included in the HSAF reproduction code."""
+"""Model implementations included in the HSAF reproduction code.
+
+The baseline classes are adapted from the corresponding UniRank
+implementations. HSAF-specific additions and attribution are documented in
+``ACKNOWLEDGEMENTS.md``; see ``LICENSE`` for applicable license terms.
+"""
 
 from .EST import EST
 from .HeMix import HeMix

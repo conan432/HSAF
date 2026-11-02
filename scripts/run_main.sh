@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# HSAF experiment launcher using the adapted UniRank training interface.
 # Example queue for one dataset and the five paper seeds.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# HSAF seed launcher built on the adapted UniRank training interface.
 # Train one or more models on one dataset with a specified seed.
 #
 # Example:

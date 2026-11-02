@@ -1,5 +1,9 @@
 """EviTime main line: `gatecalib_use_time`（RankMixer / EST）共享核心。
 
+This file contains HSAF-specific history-state modules layered on adapted
+UniRank host implementations.  The original UniRank portions retain the
+Apache 2.0 attribution below and in ``ACKNOWLEDGEMENTS.md``.
+
 本文件对应 `说明/evitime_formulation.md` 定稿的主线设计：
 
   * evidence：请求级 len / staleness / span（等频长度桶 + log 时间桶）→ h_r；

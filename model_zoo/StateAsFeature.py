@@ -15,6 +15,10 @@
 # =========================================================================
 """History-state input ablation using the ordinary numeric non-sequence path.
 
+This is an HSAF-specific ablation wrapper around the adapted UniRank
+backbones; the UniRank attribution and license terms are recorded in
+``ACKNOWLEDGEMENTS.md`` and ``LICENSE``.
+
 This ablation asks whether the *unmodified* backbone can exploit history state
 when the state is supplied in the same way as an ordinary numeric feature.
 Each scalar is registered as a temporary numeric field and therefore goes

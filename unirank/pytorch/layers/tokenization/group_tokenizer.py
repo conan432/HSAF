@@ -13,7 +13,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # =========================================================================
-"""Shared target/context/user grouped tokenizer."""
+"""Shared target/context/user grouped tokenizer.
+
+HSAF-specific tokenizer addition following the adapted UniRank tokenizer
+interfaces; see ``ACKNOWLEDGEMENTS.md`` for provenance.
+"""
 
 from typing import Dict, List, Sequence
 

@@ -1,6 +1,10 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Utilities for blocked dataset statistics."""
+"""Utilities for blocked dataset statistics.
+
+This HSAF data-preparation utility produces statistics for the UniRank-
+compatible data contract. See ``ACKNOWLEDGEMENTS.md`` for attribution.
+"""
 
 import argparse
 import json

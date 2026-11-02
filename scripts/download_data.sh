@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# HSAF wrapper for downloading UniRank-processed data; see ACKNOWLEDGEMENTS.md.
 # Download a UniRank-processed dataset into the directory expected by config/.
 # Set HF_ENDPOINT=https://huggingface.co if the default mirror is not desired.
 set -euo pipefail

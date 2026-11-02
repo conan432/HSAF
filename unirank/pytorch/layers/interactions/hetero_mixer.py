@@ -15,6 +15,9 @@
 # =========================================================================
 """Shared building blocks for the mixer family (RankMixer / UniMixer / HeMix).
 
+This shared block is an HSAF alignment extension of the UniRank mixer-family
+interfaces.  Its adapted portions remain covered by the Apache 2.0 terms.
+
 The mixer baselines treat the behaviour sequence as an input feature domain and
 do not emphasise sequence modelling, so the whole family is aligned on HeMix's
 history reading recipe:

@@ -2,7 +2,7 @@
 
 This repository contains the PyTorch implementation and reproduction pipeline for **History-State-Aware Framework for Unified CTR Models (HSAF)**. HSAF adds global and local history-state awareness to staged and interleaved unified CTR architectures. The release includes the two HSAF instances, eight unified baselines, dataset configurations, training/evaluation code, and the MerRec ablation used in the paper.
 
-The code is built on the [UniRank](https://github.com/salmon1802/UniRank) benchmark. See [`ACKNOWLEDGEMENTS.md`](ACKNOWLEDGEMENTS.md) for the attribution and citation.
+The code is built on the [UniRank](https://github.com/salmon1802/UniRank) benchmark. See [`ACKNOWLEDGEMENTS.md`](ACKNOWLEDGEMENTS.md) and [`NOTICE`](NOTICE) for the attribution, source boundary, and citation requirements.
 
 ## Repository layout
 

@@ -1,4 +1,6 @@
 # Dataset configurations for the four public benchmarks used by HSAF.
+# Adapted from the corresponding UniRank configuration; see
+# ../ACKNOWLEDGEMENTS.md and ../LICENSE for provenance and license terms.
 # Download or preprocess each dataset into ./data/<dataset>/... (see README.md).
 
 Taobao_Action:

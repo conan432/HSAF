@@ -1,0 +1,14 @@
+HSAF source and attribution notice
+
+This repository contains HSAF-specific code and code adapted from the public
+UniRank benchmark (https://github.com/salmon1802/UniRank). The adapted runtime,
+baseline implementations, and related data-processing components retain the
+UniRank attribution and are distributed under the Apache License 2.0. Some
+adapted UniRank runtime components also retain attribution to their upstream
+FuxiCTR and Huawei source projects in their file headers.
+
+HSAF-specific modules, alignment wrappers, experiment launchers, and
+documentation are additions by the HSAF authors. They are distributed under
+the repository license, subject to the Apache License 2.0 terms that continue
+to apply to adapted portions. See ACKNOWLEDGEMENTS.md for the file-level source
+boundary and LICENSE for the complete license text.
