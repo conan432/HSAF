@@ -25,6 +25,7 @@ from unirank.pytorch.layers import (
     PerTokenSwiGLU,
     ScaledDotProductAttention,
     SwiGLU,
+    padding_mask_to_sdpa,
 )
 from unirank.pytorch.torch_utils import get_activation
 from unirank.utils import not_in_whitelist
@@ -274,9 +275,11 @@ class LightweightCrossAttention(nn.Module):
         """
         B, Ls, D = s_tokens.shape
         _, Lns, _ = ns_tokens.shape
+        if Ls == 0:
+            return s_tokens.new_zeros(B, Lns, D)
 
         if mask is not None:
-            s_tokens = s_tokens * mask.unsqueeze(-1).float()
+            s_tokens = s_tokens * mask.unsqueeze(-1).to(s_tokens.dtype)
 
         # shared KV for S-tokens
         k_s = self.W_k_s(s_tokens)  # B x Ls x D
@@ -292,17 +295,26 @@ class LightweightCrossAttention(nn.Module):
         k = k_s.view(B, Ls, self.num_heads, self.head_dim).transpose(1, 2) # B x H x Ls x h
         v = v_s.view(B, Ls, self.num_heads, self.head_dim).transpose(1, 2) # B x H x Ls x h
 
-        # unified causal attention
+        attention_mask, has_history = padding_mask_to_sdpa(
+            mask, batch_size=B, length=Ls
+        )
+        if attention_mask is not None:
+            attention_mask = attention_mask.expand(-1, self.num_heads, -1, -1)
+
+        # Padded history positions are excluded from the softmax denominator.
         output, _ = self.dot_attention(
             q,
             k,
             v,
             scale=self.head_dim ** 0.5,
+            mask=attention_mask,
         )  # B x H x Lns x h
 
         # concat heads
         output = output.transpose(1, 2).contiguous().view(B, Lns, D)
         output = self.W_o(output)
+        if has_history is not None:
+            output = output * has_history.to(output.dtype).unsqueeze(-1)
 
         return output
 

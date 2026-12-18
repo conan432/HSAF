@@ -17,7 +17,7 @@
 import torch
 from torch import nn
 from unirank.pytorch.models import MultiTaskModel
-from unirank.pytorch.layers import FeatureEmbedding, MLP_Block, MaskedAveragePooling, MultiHeadTokenMixing, PerTokenFeedForward, ScaledDotProductAttention
+from unirank.pytorch.layers import FeatureEmbedding, MLP_Block, MaskedAveragePooling, MultiHeadTokenMixing, PerTokenFeedForward, ScaledDotProductAttention, padding_mask_to_sdpa
 from unirank.pytorch.torch_utils import get_activation
 from unirank.utils import not_in_whitelist
 from unirank.pytorch.layers.tokenization import AutoSplitTokenizer
@@ -258,7 +258,6 @@ class SequenceRepresentationLayer(nn.Module):
     """
     Corresponds to Sequence Representation Encoding in the paper.
     - Only the Full Transformer Encoding of fine-grained interactions is reproduced here, that is, standard self-attention + FFN
-    - Keep SDPA mask-free to preserve FlashAttention eligibility, accepting minor attention leakage.
     """
     def __init__(self, input_dim, num_heads, expansion_factor=4,
                  dnn_activations="ReLU", sequence_encoder_type="transformer"):
@@ -291,7 +290,7 @@ class SequenceRepresentationLayer(nn.Module):
     def forward(self, s_tokens, mask=None):
 
         if mask is not None:
-            s_tokens = s_tokens * mask.unsqueeze(-1).float()
+            s_tokens = s_tokens * mask.unsqueeze(-1).to(s_tokens.dtype)
         x = s_tokens
 
         norm_x = self.norm(x)
@@ -302,17 +301,26 @@ class SequenceRepresentationLayer(nn.Module):
         k = self.k_proj(norm_x).view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
         v = self.v_proj(norm_x).view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
 
-        attn_out, _ = self.dot_attention(q, k, v, scale=self.head_dim ** 0.5)
+        attention_mask, has_history = padding_mask_to_sdpa(
+            mask, batch_size=B, length=L
+        )
+        if attention_mask is not None:
+            attention_mask = attention_mask.expand(-1, self.num_heads, -1, -1)
+        attn_out, _ = self.dot_attention(
+            q, k, v, scale=self.head_dim ** 0.5, mask=attention_mask
+        )
         attn_out = attn_out.transpose(1, 2).contiguous().view(B, L, D)
         attn_out = self.out_proj(attn_out)
+        if has_history is not None:
+            attn_out = attn_out * has_history.to(attn_out.dtype).unsqueeze(-1)
 
         x = attn_out + x
         if mask is not None:
-            x = x * mask.unsqueeze(-1).float()
+            x = x * mask.unsqueeze(-1).to(x.dtype)
 
         x = self.ffn(self.ffn_norm(x)) + x
         if mask is not None:
-            x = x * mask.unsqueeze(-1).float()
+            x = x * mask.unsqueeze(-1).to(x.dtype)
         return x
 
 
@@ -320,8 +328,6 @@ class QueryDecodingLayer(nn.Module):
     """
     Q^(l) = CrossAttn(Q^(l-1), K^(l), V^(l))
     Pre-normalization and residual connections improve training stability.
-    Keep SDPA mask-free to preserve FlashAttention eligibility, accepting minor attention leakage.
-
    """
     def __init__(self, input_dim, num_heads, num_query_token):
         super(QueryDecodingLayer, self).__init__()
@@ -348,7 +354,7 @@ class QueryDecodingLayer(nn.Module):
 
     def forward(self, global_tokens, s_tokens, mask=None):
         if mask is not None:
-            s_tokens = s_tokens * mask.unsqueeze(-1).float()
+            s_tokens = s_tokens * mask.unsqueeze(-1).to(s_tokens.dtype)
 
         norm_q = self.norm(global_tokens)
         norm_kv = self.norm(s_tokens)
@@ -363,9 +369,18 @@ class QueryDecodingLayer(nn.Module):
         k = self.k_proj(norm_kv).view(B, Lk, self.num_heads, self.head_dim).transpose(1, 2)
         v = self.v_proj(norm_kv).view(B, Lk, self.num_heads, self.head_dim).transpose(1, 2)
 
-        attn_out, _ = self.dot_attention(q, k, v, scale=self.head_dim ** 0.5)
+        attention_mask, has_history = padding_mask_to_sdpa(
+            mask, batch_size=B, length=Lk
+        )
+        if attention_mask is not None:
+            attention_mask = attention_mask.expand(-1, self.num_heads, -1, -1)
+        attn_out, _ = self.dot_attention(
+            q, k, v, scale=self.head_dim ** 0.5, mask=attention_mask
+        )
         attn_out = attn_out.transpose(1, 2).contiguous().view(B, Lq, D)
         attn_out = self.out_proj(attn_out)
+        if has_history is not None:
+            attn_out = attn_out * has_history.to(attn_out.dtype).unsqueeze(-1)
 
         return attn_out + global_tokens
 

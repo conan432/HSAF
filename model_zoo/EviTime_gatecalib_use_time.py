@@ -94,6 +94,9 @@ from torch import nn
 
 from .EST import EST
 from .RankMixer import RankMixer
+from unirank.pytorch.layers.attentions.dot_product_attention import (
+    padding_mask_to_sdpa,
+)
 
 
 # Effective-history-length bucket edges (identical to the reference model).
@@ -170,6 +173,24 @@ def _read_evitime_inputs(inputs):
     timestamp_seq = inputs[4] if len(inputs) > 4 else None
     target_timestamp = inputs[5] if len(inputs) > 5 else None
     return timestamp_seq, target_timestamp
+
+
+def _history_attention_mask(mask, score_bias, batch_size, length, dtype):
+    """Combine the padding mask with an optional additive history-key bias.
+
+    Padded history keys are excluded before softmax.  A single zero-valued key
+    is kept for genuinely empty histories so SDPA remains finite; callers zero
+    the resulting attention output for those rows.
+    """
+    key_mask, has_history = padding_mask_to_sdpa(
+        mask, batch_size=batch_size, length=length
+    )
+    bias = None if score_bias is None else score_bias.to(dtype)
+    if key_mask is None:
+        return bias, has_history
+    if bias is None:
+        return key_mask, has_history
+    return bias.masked_fill(~key_mask, float("-inf")), has_history
 
 
 class EviTimeCoreMixin:
@@ -254,7 +275,9 @@ class EviTimeCoreMixin:
         if self.center_mode == "ema":
             self.register_buffer("_evidence_ema_mean", torch.zeros(dim))
             self.register_buffer("_gate_ema_mean", torch.ones(1))
-            self.register_buffer("_calibration_ema_mean", torch.zeros(self.num_tasks))
+            if self.use_logit_calibration:
+                self.register_buffer("_calibration_ema_mean",
+                                     torch.zeros(self.num_tasks))
         active_embeds = []
         if "len" in self.evidence_dims:
             self.evidence_len_embed = nn.Embedding(self.num_evidence_len_buckets, dim)
@@ -276,7 +299,9 @@ class EviTimeCoreMixin:
         for head in self.evidence_gate_layers:
             nn.init.normal_(head[-1].weight, std=1e-2)
             nn.init.zeros_(head[-1].bias)
-        if self.calib_task_specific:
+        if not self.use_logit_calibration:
+            self.evidence_calibration = None
+        elif self.calib_task_specific:
             self.evidence_calibration = nn.ModuleList([
                 nn.Sequential(nn.Linear(dim, hidden), nn.SiLU(), nn.Linear(hidden, 1))
                 for _ in range(self.num_tasks)])
@@ -294,6 +319,8 @@ class EviTimeCoreMixin:
 
     def _calibration_forward(self, evidence):
         """``(B, num_tasks)`` calibration term (shared trunk or per-task MLPs)."""
+        if not self.use_logit_calibration or self.evidence_calibration is None:
+            return None
         if self.calib_task_specific:
             return torch.cat([head(evidence) for head in self.evidence_calibration],
                              dim=-1)
@@ -568,12 +595,14 @@ class EviTimeCoreMixin:
         return tuple(biases)
 
 def _mixed_hetero_attention_with_score_bias(self, s_tokens, ns_tokens,
-                                            score_bias=None):
+                                            mask=None, score_bias=None):
     """``MixedHeteroAttention.forward`` (HeMix tokenizer) + key-side bias."""
     B, Ls, D = s_tokens.shape
     _, Lns, _ = ns_tokens.shape
     if Ls == 0:
-        return ns_tokens
+        return ns_tokens.new_zeros(B, Lns, D)
+    if mask is not None:
+        s_tokens = s_tokens * mask.unsqueeze(-1).float()
 
     q_weight = self.W_q_ns[:Lns]
     q_ns = torch.einsum("bld,ldh->blh", ns_tokens, q_weight)
@@ -582,11 +611,17 @@ def _mixed_hetero_attention_with_score_bias(self, s_tokens, ns_tokens,
     q = q_ns.view(B, Lns, self.num_heads, self.head_dim).transpose(1, 2)
     k = k_s.view(B, Ls, self.num_heads, self.head_dim).transpose(1, 2)
     v = v_s.view(B, Ls, self.num_heads, self.head_dim).transpose(1, 2)
+    attention_mask, has_history = _history_attention_mask(
+        mask, score_bias, B, Ls, q.dtype
+    )
     output, _ = self.dot_attention(
-        q, k, v, scale=self.head_dim ** 0.5, mask=score_bias,
+        q, k, v, scale=self.head_dim ** 0.5, mask=attention_mask,
     )
     output = output.transpose(1, 2).contiguous().view(B, Lns, D)
-    return self.W_o(output)
+    output = self.W_o(output)
+    if has_history is not None:
+        output = output * has_history.to(output.dtype).unsqueeze(-1)
+    return output
 
 
 def _est_blocks_forward(self, s_tokens, ns_tokens, mask=None,
@@ -646,6 +681,7 @@ def _hetero_query_tokenizer_forward(self, feature_embeddings, sequence_emb,
     history_tokens = self.mha_full(
         s_tokens=sequence_emb,
         ns_tokens=queries,
+        mask=mask,
         score_bias=score_bias,
     )
     return torch.cat([history_tokens, ns_tokens], dim=1)
@@ -926,9 +962,15 @@ def _lca_forward_with_score_bias(self, s_tokens, ns_tokens, mask=None,
     k = k_s.view(B, Ls, self.num_heads, self.head_dim).transpose(1, 2)
     v = v_s.view(B, Ls, self.num_heads, self.head_dim).transpose(1, 2)
 
+    attention_mask, has_history = _history_attention_mask(
+        mask, score_bias, B, Ls, q.dtype
+    )
     output, _ = self.dot_attention(
-        q, k, v, scale=self.head_dim ** 0.5, mask=score_bias,
+        q, k, v, scale=self.head_dim ** 0.5, mask=attention_mask,
     )
     output = output.transpose(1, 2).contiguous().view(B, Lns, D)
     # ``W_o`` is a shared projection after the family-wide alignment.
-    return self.W_o(output)
+    output = self.W_o(output)
+    if has_history is not None:
+        output = output * has_history.to(output.dtype).unsqueeze(-1)
+    return output

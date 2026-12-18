@@ -58,7 +58,10 @@ def padding_mask_to_sdpa(mask, batch_size=None, length=None):
     safe = safe_padding_mask(mask, batch_size=batch_size, length=length)
     if safe is None:
         return None, None
-    has_history = safe.any(dim=-1, keepdim=True)
+    # ``safe`` exposes one padding key for genuinely empty rows so SDPA stays
+    # finite.  Compute ``has_history`` from the original mask before that
+    # fallback, otherwise empty histories are misclassified as non-empty.
+    has_history = mask.bool().any(dim=-1, keepdim=True)
     return safe.view(safe.size(0), 1, 1, safe.size(1)), has_history
 
 

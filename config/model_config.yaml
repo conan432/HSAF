@@ -2128,7 +2128,7 @@ HSAFStaged_wo_GHS_MT_MerRec_Action:
   use_evidence_token: true
   use_history_gate: true
   history_gate_scale: 2.0
-  use_logit_calibration: true
+  use_logit_calibration: false
   num_evidence_len_buckets: 16
   num_evidence_time_buckets: 64
   evidence_time_base: 2.0
@@ -2436,7 +2436,7 @@ HSAFInterleaved_wo_GHS_MT_MerRec_Action:
   use_evidence_token: true
   use_history_gate: true
   history_gate_scale: 2.0
-  use_logit_calibration: true
+  use_logit_calibration: false
   num_evidence_len_buckets: 16
   num_evidence_time_buckets: 64
   evidence_time_base: 2.0

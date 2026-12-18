@@ -23,6 +23,49 @@ from unirank.utils import not_in_whitelist
 from unirank.pytorch.layers.tokenization import build_unified_tokenizer
 
 
+def build_causal_key_mask(kv_mask, batch_size, history_length, query_length):
+    """Build a causal valid-key mask for ``[history ; non-sequence]`` tokens.
+
+    History keys are valid only where ``kv_mask`` is true; the non-sequence
+    suffix is always valid.  The causal structure is applied explicitly so
+    completely empty history rows remain finite without exposing a padding key
+    to non-sequence queries.
+    """
+    if kv_mask is None:
+        return None
+    if kv_mask.shape[:2] != (batch_size, history_length):
+        raise ValueError(
+            "kv_mask must have shape [{}, {}], got {}"
+            .format(batch_size, history_length, tuple(kv_mask.shape))
+        )
+    if query_length < history_length:
+        raise ValueError(
+            "query_length={} is smaller than history_length={}"
+            .format(query_length, history_length)
+        )
+
+    ns_length = query_length - history_length
+    history_valid = kv_mask.bool()
+    ns_valid = torch.ones(
+        batch_size, ns_length, dtype=torch.bool, device=history_valid.device
+    )
+    key_valid = torch.cat([history_valid, ns_valid], dim=1)
+    causal = torch.ones(
+        query_length, query_length, dtype=torch.bool, device=history_valid.device
+    ).tril()
+    allowed = key_valid.unsqueeze(1) & causal.unsqueeze(0)
+
+    # Causal history rows before the first valid event have no key.  Keeping
+    # only their diagonal avoids all-masked SDPA rows; those query outputs are
+    # discarded by the history query mask and never affect non-sequence rows.
+    empty_rows = ~allowed.any(dim=-1, keepdim=True)
+    diagonal = torch.eye(
+        query_length, dtype=torch.bool, device=history_valid.device
+    )
+    allowed = allowed | (empty_rows & diagonal.unsqueeze(0))
+    return allowed.unsqueeze(1)
+
+
 class OneTrans(MultiTaskModel):
     def __init__(self,
                  feature_map,
@@ -308,15 +351,16 @@ class MixedMHA(nn.Module):
         ns_tokens: B x Lns x D
         kv_mask:   B x Ls, valid mask for full S key/value
         q_mask:    B x qLs, valid mask for pruned S query
-        Keep SDPA mask-free to preserve FlashAttention eligibility, accepting minor attention leakage.
-        Torch cannot use the causal_lower_right mask, so full attention is used here to simulate pyramid reduction.
+        Padded history keys are excluded before softmax.  The causal structure
+        is built explicitly because Torch cannot combine SDPA's causal flag
+        with a custom key mask and a right-aligned pyramid reduction.
         """
         B, Ls, D = s_tokens.shape
         _, qLs, _ = ps_tokens.shape
         _, Lns, _ = ns_tokens.shape
 
         if kv_mask is not None:
-            s_tokens = s_tokens * kv_mask.unsqueeze(-1).float()
+            s_tokens = s_tokens * kv_mask.unsqueeze(-1).to(s_tokens.dtype)
 
         # shared QKV for S-tokens
         q_s = self.W_q_s(s_tokens)    # B x Ls x D
@@ -339,12 +383,15 @@ class MixedMHA(nn.Module):
         k = k.view(B, L, self.num_heads, self.head_dim).transpose(1, 2)   # B x H x L x h
         v = v.view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
 
+        attention_mask = build_causal_key_mask(kv_mask, B, Ls, L)
+
         output, _ = self.dot_attention(
             q,
             k,
             v,
             scale=self.head_dim ** 0.5,
-            is_causal=True,
+            mask=attention_mask,
+            is_causal=kv_mask is None,
         )
 
         # concat heads

@@ -158,6 +158,8 @@ It registers global and summarized local state scalars as ordinary numeric field
 
 `model_zoo/HSAF.py` exposes the public names. The exact mainline numerical core remains in `model_zoo/EviTime_gatecalib_use_time.py`; retaining the original internal identifier makes the mapping to reported runs explicit and avoids unnecessary state-dict changes. The historical interleaved ablation entry point is retained in `model_zoo/EviTime.py` and aliased as `HSAFInterleavedReported`.
 
+All released history readers, for both HSAF and the baselines, exclude padded keys before softmax and return a zero history read for empty histories. The full-removal GHS-MT ablation also avoids instantiating the calibration head and its EMA-centering buffer.
+
 | Paper component | Main implementation points | Configuration switch |
 |---|---|---|
 | Global state encoding | `_evidence_features`; length, recency, and span bucket embeddings | `evidence_len_edges`, `num_evidence_time_buckets` |
@@ -171,7 +173,7 @@ The reported component removals map directly to:
 
 ```text
 w/o GHS-I   -> use_history_gate: false
-w/o GHS-MT  -> calib_task_specific: false
+w/o GHS-MT  -> use_logit_calibration: false
 w/o LHS-SM  -> use_temporal_bias: false and use_position_bias: false
 ```
 

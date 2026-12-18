@@ -71,7 +71,7 @@ from torch import nn
 
 from .EST import EST
 from .HyFormer import HyFormer
-from .OneTrans import OneTrans
+from .OneTrans import OneTrans, build_causal_key_mask
 from .RankMixer import RankMixer
 from unirank.pytorch.layers.attentions.dot_product_attention import (
     padding_mask_to_sdpa,
@@ -85,6 +85,7 @@ from .EviTime_gatecalib_use_time import (  # noqa: F401  (主线核心，本文�
     DEFAULT_EVIDENCE_TIME_BUCKETS, DEFAULT_EVIDENCE_TIME_BASE, DEFAULT_EVIDENCE_DIMS,
     _normalise_evidence_dims, _evidence_time_buckets, _resolve_time_unit,
     _read_evitime_inputs,
+    _history_attention_mask,
     _lca_forward_with_score_bias,
     _mixed_hetero_attention_with_score_bias, _est_blocks_forward, _attach_mixing_gate, _mixer_forward_with_mixing_gate,
 )
@@ -124,6 +125,7 @@ def _hetero_query_tokenizer_forward_gated(self, feature_embeddings,
         real_len = self.real_seq_len
         real_sequence_emb = sequence_emb[:, -real_len:, :]
         glocal_sequence_emb = sequence_emb[:, :-real_len, :]
+        real_mask = glocal_mask = None
         if mask is not None:
             real_mask = mask[:, -real_len:]
             glocal_mask = mask[:, :-real_len]
@@ -145,11 +147,13 @@ def _hetero_query_tokenizer_forward_gated(self, feature_embeddings,
         tokens_real = self.mha_real(
             s_tokens=real_sequence_emb,
             ns_tokens=real_queries,
+            mask=real_mask,
             score_bias=score_bias_real,
         )
         tokens_glocal = self.mha_glocal(
             s_tokens=glocal_sequence_emb,
             ns_tokens=glocal_queries,
+            mask=glocal_mask,
             score_bias=score_bias_glocal,
         )
         if film is not None:
@@ -169,6 +173,7 @@ def _hetero_query_tokenizer_forward_gated(self, feature_embeddings,
         history_tokens = self.mha_full(
             s_tokens=sequence_emb,
             ns_tokens=queries,
+            mask=mask,
             score_bias=score_bias,
         )
         if film is not None:
@@ -393,8 +398,9 @@ class EviTimeMixin(EviTimeCoreMixin):
         if self.center_mode == "ema":
             self.register_buffer("_evidence_ema_mean", torch.zeros(dim))
             self.register_buffer("_gate_ema_mean", torch.ones(1))
-            self.register_buffer("_calibration_ema_mean",
-                                 torch.zeros(self.num_tasks))
+            if self.use_logit_calibration:
+                self.register_buffer("_calibration_ema_mean",
+                                     torch.zeros(self.num_tasks))
         # Optional strict no-op initialisation for anchored fine-tuning.
         self.evidence_token_zero_init = bool(evidence_token_zero_init)
         if self.evidence_token_zero_init and self.use_evidence_token:
@@ -565,7 +571,9 @@ class EviTimeMixin(EviTimeCoreMixin):
                 nn.init.zeros_(head[-1].weight)
                 nn.init.zeros_(head[-1].bias)
 
-        if self.calib_task_specific:
+        if not self.use_logit_calibration:
+            self.evidence_calibration = None
+        elif self.calib_task_specific:
             # One MLP per task: the calibration of task t is a function of the
             # evidence only through task t's own parameters.
             self.evidence_calibration = nn.ModuleList([
@@ -869,6 +877,8 @@ class EviTimeMixin(EviTimeCoreMixin):
 
     def _calibration_forward(self, evidence):
         """``(B, num_tasks)`` calibration term (shared trunk or per-task MLPs)."""
+        if not self.use_logit_calibration or self.evidence_calibration is None:
+            return None
         if self.calib_task_specific:
             return torch.cat([head(evidence) for head in self.evidence_calibration],
                              dim=-1)
@@ -1705,11 +1715,16 @@ def _sequence_representation_forward_with_score_bias(self, s_tokens, mask=None,
     q = self.q_proj(norm_x).view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
     k = self.k_proj(norm_x).view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
     v = self.v_proj(norm_x).view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
+    attention_mask, has_history = _history_attention_mask(
+        mask, score_bias, B, L, q.dtype
+    )
     attn_out, _ = self.dot_attention(
-        q, k, v, scale=self.head_dim ** 0.5, mask=score_bias,
+        q, k, v, scale=self.head_dim ** 0.5, mask=attention_mask,
     )
     attn_out = attn_out.transpose(1, 2).contiguous().view(B, L, D)
     attn_out = self.out_proj(attn_out)
+    if has_history is not None:
+        attn_out = attn_out * has_history.to(attn_out.dtype).unsqueeze(-1)
     x = attn_out + x
     if mask is not None:
         x = x * mask.unsqueeze(-1).float()
@@ -2120,8 +2135,15 @@ def _mixed_mha_forward(self, s_tokens, ps_tokens, ns_tokens,
             if full != Ls:
                 score_bias = score_bias[..., max(full - Ls, 0):]
             key_bias[:, :, Ls:, :Ls] = score_bias
+    attention_mask = build_causal_key_mask(kv_mask, B, Ls, L)
+    if attention_mask is not None and key_bias is not None:
+        attention_mask = key_bias.masked_fill(~attention_mask, float("-inf"))
+    elif attention_mask is None:
+        attention_mask = key_bias
     output, _ = self.dot_attention(
-        q, k, v, scale=self.head_dim ** 0.5, is_causal=True, mask=key_bias,
+        q, k, v, scale=self.head_dim ** 0.5,
+        mask=attention_mask,
+        is_causal=kv_mask is None,
     )
     if history_gate is not None:
         gated_v = torch.cat([
@@ -2129,8 +2151,9 @@ def _mixed_mha_forward(self, s_tokens, ps_tokens, ns_tokens,
             v[:, :, Ls:, :],
         ], dim=2)
         gated_output, _ = self.dot_attention(
-            q, k, gated_v, scale=self.head_dim ** 0.5, is_causal=True,
-            mask=key_bias,
+            q, k, gated_v, scale=self.head_dim ** 0.5,
+            mask=attention_mask,
+            is_causal=kv_mask is None,
         )
         output = torch.cat([
             output[:, :, :Ls, :],
@@ -2340,12 +2363,17 @@ def _query_decoding_forward(self, global_tokens, s_tokens, mask=None,
     k = self.k_proj(norm_kv).view(B, Lk, self.num_heads, self.head_dim).transpose(1, 2)
     v = self.v_proj(norm_kv).view(B, Lk, self.num_heads, self.head_dim).transpose(1, 2)
 
+    attention_mask, has_history = _history_attention_mask(
+        mask, score_bias, B, Lk, q.dtype
+    )
     attn_out, _ = self.dot_attention(q, k, v, scale=self.head_dim ** 0.5,
-                                     mask=score_bias)
+                                     mask=attention_mask)
     if history_gate is not None:
         attn_out = attn_out * history_gate.view(B, 1, 1, 1)
     attn_out = attn_out.transpose(1, 2).contiguous().view(B, Lq, D)
     attn_out = self.out_proj(attn_out)
+    if has_history is not None:
+        attn_out = attn_out * has_history.to(attn_out.dtype).unsqueeze(-1)
     return attn_out + global_tokens
 
 

@@ -38,7 +38,7 @@ other two mixers read a single window covering the whole history.
 import torch
 from torch import nn
 
-from ..attentions import ScaledDotProductAttention
+from ..attentions import ScaledDotProductAttention, padding_mask_to_sdpa
 from ..tokenization import AutoSplitTokenizer
 from .per_token_ffn import PerTokenSwiGLU
 
@@ -72,11 +72,14 @@ class MixedHeteroAttention(nn.Module):
         nn.init.xavier_uniform_(self.W_v_s.weight)
         nn.init.xavier_uniform_(self.W_o.weight)
 
-    def forward(self, s_tokens, ns_tokens):
+    def forward(self, s_tokens, ns_tokens, mask=None):
         B, Ls, D = s_tokens.shape
         _, Lns, _ = ns_tokens.shape
         if Ls == 0:
-            return ns_tokens
+            return ns_tokens.new_zeros(B, Lns, D)
+
+        if mask is not None:
+            s_tokens = s_tokens * mask.unsqueeze(-1).to(s_tokens.dtype)
 
         q_weight = self.W_q_ns[:Lns]
         q_ns = torch.einsum("bld,ldh->blh", ns_tokens, q_weight)
@@ -85,9 +88,19 @@ class MixedHeteroAttention(nn.Module):
         q = q_ns.view(B, Lns, self.num_heads, self.head_dim).transpose(1, 2)
         k = k_s.view(B, Ls, self.num_heads, self.head_dim).transpose(1, 2)
         v = v_s.view(B, Ls, self.num_heads, self.head_dim).transpose(1, 2)
-        output, _ = self.dot_attention(q, k, v, scale=self.head_dim ** 0.5)
+        attention_mask, has_history = padding_mask_to_sdpa(
+            mask, batch_size=B, length=Ls
+        )
+        if attention_mask is not None:
+            attention_mask = attention_mask.expand(-1, self.num_heads, -1, -1)
+        output, _ = self.dot_attention(
+            q, k, v, scale=self.head_dim ** 0.5, mask=attention_mask
+        )
         output = output.transpose(1, 2).contiguous().view(B, Lns, D)
-        return self.W_o(output)
+        output = self.W_o(output)
+        if has_history is not None:
+            output = output * has_history.to(output.dtype).unsqueeze(-1)
+        return output
 
 
 class HeteroQueryTokenizer(nn.Module):
@@ -182,11 +195,12 @@ class HeteroQueryTokenizer(nn.Module):
         if self.num_real_token > 0:
             real_emb = sequence_emb[:, -self.real_seq_len:, :]
             glocal_emb = sequence_emb[:, :-self.real_seq_len, :]
+            real_mask = glocal_mask = None
             if mask is not None:
                 real_mask = mask[:, -self.real_seq_len:]
                 glocal_mask = mask[:, :-self.real_seq_len]
-                real_emb = real_emb * real_mask.unsqueeze(-1).float()
-                glocal_emb = glocal_emb * glocal_mask.unsqueeze(-1).float()
+                real_emb = real_emb * real_mask.unsqueeze(-1).to(real_emb.dtype)
+                glocal_emb = glocal_emb * glocal_mask.unsqueeze(-1).to(glocal_emb.dtype)
 
             ns_glocal = ns_tokens[:, :self.num_glocal_token, :]
             ns_real = ns_tokens[:, self.num_glocal_token:, :]
@@ -196,16 +210,22 @@ class HeteroQueryTokenizer(nn.Module):
             real_queries = torch.cat(
                 [ns_real, self.cls_tokens_real.expand(batch_size, -1, -1)], dim=1
             )
-            history_real = self.mha_real(s_tokens=real_emb, ns_tokens=real_queries)
-            history_glocal = self.mha_glocal(s_tokens=glocal_emb, ns_tokens=glocal_queries)
+            history_real = self.mha_real(
+                s_tokens=real_emb, ns_tokens=real_queries, mask=real_mask
+            )
+            history_glocal = self.mha_glocal(
+                s_tokens=glocal_emb, ns_tokens=glocal_queries, mask=glocal_mask
+            )
             history_tokens = torch.cat([history_real, history_glocal], dim=1)
         else:
             if mask is not None:
-                sequence_emb = sequence_emb * mask.unsqueeze(-1).float()
+                sequence_emb = sequence_emb * mask.unsqueeze(-1).to(sequence_emb.dtype)
             queries = torch.cat(
                 [ns_tokens, self.cls_tokens.expand(batch_size, -1, -1)], dim=1
             )
-            history_tokens = self.mha_full(s_tokens=sequence_emb, ns_tokens=queries)
+            history_tokens = self.mha_full(
+                s_tokens=sequence_emb, ns_tokens=queries, mask=mask
+            )
 
         return torch.cat([history_tokens, ns_tokens], dim=1)
 
